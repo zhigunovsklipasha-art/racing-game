@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Гонки по бездорожью — 10 заездов</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { width:100%; height:100%; overflow:hidden; background:#111; font-family:Arial,sans-serif; user-select:none; }
+  #game { position:absolute; inset:0; width:100%; height:100%; display:block; }
+  .screen { position:absolute; inset:0; display:none; flex-direction:column; align-items:center; justify-content:center; gap:14px;
+            background:rgba(10,15,25,.94); color:#fff; padding:20px; text-align:center; z-index:10; overflow-y:auto; }
+  .screen.active { display:flex; }
+  h1 { font-size:26px; }
+  h2 { font-size:22px; }
+  button { font-size:18px; padding:12px 22px; border:none; border-radius:12px; background:#2f80ed; color:#fff;
+           min-width:220px; cursor:pointer; }
+  button.secondary { background:#555; }
+  button:disabled { background:#333; color:#777; }
+  button:active { transform:scale(.97); }
+  .row { display:flex; gap:12px; flex-wrap:wrap; justify-content:center; }
+  .char-btn.selected { outline:4px solid #ffd23f; }
+  #menu-character { color:#ffd23f; font-size:18px; min-height:24px; }
+  #garage-list { display:flex; flex-direction:column; gap:8px; width:100%; max-width:380px; }
+  .veh-item { display:flex; align-items:center; gap:10px; background:#222; padding:10px 16px; border-radius:10px; text-align:left; }
+  .veh-item.locked { opacity:.45; }
+  .veh-item.selected { outline:3px solid #ffd23f; }
+  .swatch { width:26px; height:26px; border-radius:6px; flex:none; }
+  #hud { position:absolute; top:0; left:0; right:0; display:none; justify-content:space-between; gap:10px;
+         padding:8px; color:#fff; font-size:14px; z-index:5; text-shadow:1px 1px 2px #000; pointer-events:none; }
+  #hud.active { display:flex; }
+  #controls { position:absolute; bottom:0; left:0; right:0; display:none; justify-content:space-between; padding:14px; z-index:6; }
+  #controls.active { display:flex; }
+  .ctrl-group { display:flex; gap:10px; }
+  .tbtn { width:72px; height:72px; border-radius:50%; background:rgba(255,255,255,.25); color:#fff; font-size:30px;
+          display:flex; align-items:center; justify-content:center; border:2px solid rgba(255,255,255,.5); touch-action:none; }
+  .tbtn:active { background:rgba(255,255,255,.5); }
+  #message { position:absolute; top:64px; left:0; right:0; text-align:center; color:#ff5252; font-size:20px; z-index:6; display:none; text-shadow:1px 1px 2px #000; }
+  #result-text { font-size:17px; max-width:420px; line-height:1.5; }
+  .hint { font-size:13px; color:#aaa; max-width:360px; line-height:1.5; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="hud"><div id="hud-left"></div><div id="hud-right"></div></div>
+<div id="message"></div>
+<div id="controls">
+  <div class="ctrl-group">
+    <div class="tbtn" data-key="left">◀</div>
+    <div class="tbtn" data-key="right">▶</div>
+  </div>
+  <div class="ctrl-group">
+    <div class="tbtn" data-key="brake">⏸</div>
+    <div class="tbtn" data-key="accel">▲</div>
+  </div>
+</div>
+
+<div id="screen-menu" class="screen active">
+  <h1>🏁 Гонки по бездорожью</h1>
+  <div id="menu-character"></div>
+  <div class="row" id="char-select">
+    <button class="char-btn" data-char="Лев">👦 Лев</button>
+    <button class="char-btn" data-char="Ангелина">👧 Ангелина</button>
+  </div>
+  <button id="btn-play">🏎 Играть</button>
+  <button id="btn-garage" class="secondary">🛠 Гараж</button>
+  <button id="btn-free" class="secondary" style="display:none">♾ Свободная езда</button>
+  <button id="btn-reset" class="secondary" style="font-size:14px;min-width:180px">Сбросить прогресс</button>
+  <div class="hint">Управление: ◀ ▶ — руль, ▲ — газ, ⏸ — тормоз (на компьютере — стрелки).<br>
+  Проходи заезды, избегая препятствий, и открывай новые транспортные средства в гараже.</div>
+</div>
+
+<div id="screen-levels" class="screen">
+  <h2>Выбор заезда</h2>
+  <div id="level-list" class="row"></div>
+  <button id="btn-levels-back" class="secondary">Назад</button>
+</div>
+
+<div id="screen-garage" class="screen">
+  <h2>🛠 Гараж</h2>
+  <div id="garage-list"></div>
+  <button id="btn-garage-back" class="secondary">Назад</button>
+</div>
+
+<div id="screen-result" class="screen">
+  <h1 id="result-title"></h1>
+  <div id="result-text"></div>
+  <button id="btn-result-next"></button>
+  <button id="btn-result-retry" class="secondary">↻ Заново</button>
+  <button id="btn-result-menu" class="secondary">В меню</button>
+</div>
+
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+
+/* ================= ДАННЫЕ ================= */
+const BASE_CAR = { name:'Легковой автомобиль', color:'#e74c3c', speed:1.0, style:'car' };
+const VEHICLES = [
+  { name:'Джип',                  color:'#2e8b57', speed:1.05, style:'car' },
+  { name:'Мотоцикл',              color:'#9aa0a6', speed:1.15, style:'moto' },
+  { name:'Пикап',                 color:'#e67e22', speed:1.08, style:'car' },
+  { name:'Бронемашина',           color:'#4b4b4b', speed:1.02, style:'car' },
+  { name:'Грузовик',              color:'#2f80ed', speed:0.95, style:'truck' },
+  { name:'Бензовоз',              color:'#f1c40f', speed:0.92, style:'truck' },
+  { name:'Гусеничный вездеход',   color:'#8d6e63', speed:1.0,  style:'tracked' },
+  { name:'Танк',                  color:'#37472a', speed:0.98, style:'tracked' },
+  { name:'Мотоцикл с коляской',   color:'#7f8c8d', speed:1.1,  style:'moto' },
+  { name:'Карьерный самосвал',    color:'#c0392b', speed:0.9,  style:'truck' }
+];
+const CHARACTER_EMOJI = { 'Лев':'👦', 'Ангелина':'👧' };
+
+/* ================= СОХРАНЕНИЕ ================= */
+const SAVE_KEY = 'offroad_racing_save_v1';
+let save = { character:null, completed:0, unlocked:0, vehicle:-1, freeRide:false };
+try {
+  const s = JSON.parse(localStorage.getItem(SAVE_KEY));
+  if (s) save = Object.assign(save, s);
+} catch(e) {}
+function persist(){ try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch(e) {} }
+
+/* ================= УТИЛИТЫ ================= */
+const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
+const lerp  = (a,b,t) => a + (b-a)*t;
+function mulberry32(a){
+  return function(){
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+/* ================= ТРЕК (псевдо-3D) ================= */
+const segmentLength = 200, rumbleLength = 3, roadWidth = 2000, lanes = 3,
+      cameraHeight = 1000, cameraDepth = 1/Math.tan((100/2)*Math.PI/180),
+      drawDistance = 260, playerZ = cameraHeight*cameraDepth;
+let route = [], trackLength = 0;
+
+function lastY(){ return route.length === 0 ? 0 : route[route.length-1].p2.world.y; }
+function addSegment(curve, y){
+  const n = route.length;
+  route.push({
+    index:n, curve, sprites:[],
+    p1:{ world:{ y:lastY(), z:n*segmentLength }, camera:{}, screen:{} },
+    p2:{ world:{ y:y, z:(n+1)*segmentLength }, camera:{}, screen:{} }
+  });
+}
+function easeIn(a,b,p){ return a + (b-a)*Math.pow(p,2); }
+function easeInOut(a,b,p){ return a + (b-a)*((-Math.cos(p*Math.PI)/2)+0.5); }
+function addRoad(enter, hold, leave, curve, y){
+  const startY = lastY(), endY = startY + y, total = enter+hold+leave;
+  for(let n=0;n<enter;n++) addSegment(easeIn(0,curve,n/enter), easeInOut(startY,endY,n/total));
+  for(let n=0;n<hold;n++)  addSegment(curve, easeInOut(startY,endY,(enter+n)/total));
+  for(let n=0;n<leave;n++) addSegment(easeInOut(curve,0,n/leave), easeInOut(startY,endY,(enter+hold+n)/total));
+}
+
+function buildRoute(level){
+  route = []; trackLength = 0;
+  const rnd = mulberry32(1234 + level*977);
+  addRoad(60,60,60,0,0);
+  const blocks = 5 + level;
+  for(let i=0;i<blocks;i++){
+    const curve = (rnd()<0.5?-1:1) * (1.5 + rnd()*(1.5+level*0.5));
+    const hill  = rnd()<0.35 ? (rnd()*1200-400) : 0;
+    const enter = 20+Math.floor(rnd()*30);
+    const hold  = 40+Math.floor(rnd()*60);
+    const leave = 20+Math.floor(rnd()*30);
+    addRoad(enter,hold,leave,curve,hill);
+    if(rnd()<0.5) addRoad(20,20,20,0,0);
+  }
+  addRoad(80,80,80,0,0);
+  trackLength = route.length*segmentLength;
+  // Препятствия и деревья
+  let lastSolid = -100;
+  const pSolid = 0.006 + level*0.003;
+  for(let i=120;i<route.length-60;i++){
+    const seg = route[i];
+    if(rnd()<pSolid && i-lastSolid>12){
+      const lane = Math.floor(rnd()*3);
+      const offset = (lane-1)*0.66 + (rnd()-0.5)*0.1;
+      const type = level<3 ? 'cone'
+                 : level<6 ? (rnd()<0.5?'cone':'barrier')
+                 : (rnd()<0.34?'cone':rnd()<0.67?'barrier':'rock');
+      const dims = type==='cone' ? {w:300,h:350}
+                 : type==='barrier' ? {w:1000,h:450}
+                 : {w:550,h:450};
+      seg.sprites.push({ type, solid:true, offset, w:dims.w, h:dims.h });
+      lastSolid = i;
+    } else if(rnd()<0.02){
+      const side = rnd()<0.5?-1:1;
+      seg.sprites.push({ type:'tree', solid:false, offset:side*(1.4+rnd()*0.9), w:650, h:950 });
+    }
+  }
+}
+
+function findSegment(z){
+  if(z<=0) return route[0];
+  const i = Math.floor(z/segmentLength);
+  if(i>=route.length) return route[route.length-1];
+  return route[i];
+}
+const percentRemaining = (n,total) => (n%total)/total;
+
+/* ================= ОТРИСОВКА ДОРОГИ ================= */
+const canvas = $('game');
+const ctx = canvas.getContext('2d');
+function resize(){ canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+window.addEventListener('resize', resize);
+resize();
+
+function project(p, cameraX, cameraY, cameraZ){
+  const width = canvas.width, height = canvas.height;
+  p.camera.x = -cameraX;
+  p.camera.y = p.world.y - cameraY;
+  p.camera.z = p.world.z - cameraZ;
+  p.screen.scale = cameraDepth/p.camera.z;
+  p.screen.x = Math.round((width/2) + (p.screen.scale*p.camera.x*width/2));
+  p.screen.y = Math.round((height/2) - (p.screen.scale*p.camera.y*height/2));
+  p.screen.w = Math.round(p.screen.scale*roadWidth*width/2);
+}
+function polygon(x1,y1,x2,y2,x3,y3,x4,y4,color){
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.lineTo(x3,y3); ctx.lineTo(x4,y4);
+  ctx.closePath(); ctx.fill();
+}
+function renderSegment(width, segment){
+  const p1 = segment.p1.screen, p2 = segment.p2.screen;
+  const y1 = p1.y, y2 = p2.y;
+  if(y1<=y2) return;
+  const alt = Math.floor(segment.index/rumbleLength)%2===0;
+  ctx.fillStyle = alt ? '#4c9a2a' : '#478f27';
+  ctx.fillRect(0,y2,width,y1-y2);
+  const r1 = p1.w/Math.max(6,2*lanes), r2 = p2.w/Math.max(6,2*lanes);
+  const rumble = alt ? '#ecf0f1' : '#c0392b';
+  const road   = alt ? '#4a4a4a' : '#454545';
+  polygon(p1.x-p1.w-r1,y1, p1.x-p1.w,y1, p2.x-p2.w,y2, p2.x-p2.w-r2,y2, rumble);
+  polygon(p1.x+p1.w+r1,y1, p1.x+p1.w,y1, p2.x+p2.w,y2, p2.x+p2.w+r2,y2, rumble);
+  polygon(p1.x-p1.w,y1, p1.x+p1.w,y1, p2.x+p2.w,y2, p2.x-p2.w,y2, road);
+  if(alt){
+    for(let lane=1;lane<lanes;lane++){
+      const f = lane/lanes;
+      const x1a = p1.x-p1.w+2*p1.w*f, x2a = p2.x-p2.w+2*p2.w*f;
+      const w1 = Math.max(1,p1.w*0.015), w2 = Math.max(1,p2.w*0.015);
+      polygon(x1a-w1,y1, x1a+w1,y1, x2a+w2,y2, x2a-w2,y2, 'rgba(255,255,255,0.65)');
+    }
+  }
+}
+function drawObstacle(segment, ob){
+  const width = canvas.width;
+  const s = segment.p1.screen;
+  const destW = ob.w*s.scale*width/2;
+  const destH = ob.h*s.scale*width/2;
+  if(destW<1 || destH<1) return;
+  const destX = s.x + ob.offset*s.w;
+  const destY = s.y - destH;
+  ctx.save();
+  ctx.translate(destX,destY);
+  if(ob.type==='cone'){
+    ctx.fillStyle = '#ff7f00';
+    ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(-destW/2,destH); ctx.lineTo(destW/2,destH); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(-destW*0.28,destH*0.45,destW*0.56,destH*0.18);
+  } else if(ob.type==='barrier'){
+    ctx.fillStyle = '#c0392b'; ctx.fillRect(-destW/2,0,destW,destH);
+    ctx.fillStyle = '#fff';
+    for(let i=0;i<4;i++) ctx.fillRect(-destW/2+i*destW/4,destH*0.15,destW/8,destH*0.7);
+  } else if(ob.type==='rock'){
+    ctx.fillStyle = '#7f8c8d';
+    ctx.beginPath(); ctx.ellipse(0,destH*0.6,destW/2,destH*0.55,0,0,Math.PI*2); ctx.fill();
+  } else if(ob.type==='tree'){
+    ctx.fillStyle = '#6d4c41'; ctx.fillRect(-destW*0.08,destH*0.55,destW*0.16,destH*0.45);
+    ctx.fillStyle = '#2e7d32';
+    ctx.beginPath(); ctx.ellipse(0,destH*0.35,destW*0.5,destH*0.4,0,0,Math.PI*2); ctx.fill();
+  }
+  ctx.restore();
+}
+
+/* ================= ОТРИСОВКА ТРАНСПОРТА ================= */
+function rr(x,y,w,h,r){
+  r = Math.min(r,w/2,h/2);
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);
+  ctx.arcTo(x+w,y,x+w,y+h,r);
+  ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);
+  ctx.arcTo(x,y,x+w,y,r);
+  ctx.closePath();
+}
+function drawVehicle(v, cx, baseY, w){
+  const h = w*0.5;
+  const emoji = CHARACTER_EMOJI[save.character] || '🏎';
+  ctx.save();
+  ctx.translate(cx,baseY);
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.beginPath(); ctx.ellipse(0,4,w*0.55,w*0.1,0,0,Math.PI*2); ctx.fill();
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  if(v.style==='moto'){
+    ctx.fillStyle = '#151515'; rr(-w*0.09,-h*0.45,w*0.18,h*0.45,4); ctx.fill();
+    ctx.fillStyle = v.color;   rr(-w*0.1,-h*0.95,w*0.2,h*0.55,4); ctx.fill();
+    if(v.name.indexOf('коляск')>=0){
+      ctx.fillStyle = '#555'; rr(w*0.12,-h*0.6,w*0.35,h*0.45,6); ctx.fill();
+      ctx.fillStyle = '#111'; rr(w*0.2,-h*0.25,w*0.18,h*0.25,3); ctx.fill();
+    }
+    ctx.fillStyle = '#2f80ed'; rr(-w*0.16,-h*1.5,w*0.32,h*0.6,6); ctx.fill();
+    ctx.font = (w*0.42)+'px serif';
+    ctx.fillText(emoji,0,-h*1.25);
+  } else if(v.style==='truck'){
+    ctx.fillStyle = '#151515';
+    rr(-w*0.5,-h*0.35,w*0.18,h*0.35,4); ctx.fill();
+    rr(w*0.32,-h*0.35,w*0.18,h*0.35,4); ctx.fill();
+    ctx.fillStyle = v.color; rr(-w*0.5,-h*1.5,w,h*1.2,6); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.25)'; rr(-w*0.42,-h*1.42,w*0.84,h*0.3,4); ctx.fill();
+    ctx.fillStyle = '#bfe3ff'; rr(-w*0.18,-h*0.5,w*0.36,h*0.25,4); ctx.fill();
+    ctx.font = (h*0.22)+'px serif';
+    ctx.fillText(emoji,0,-h*0.38);
+  } else if(v.style==='tracked'){
+    ctx.fillStyle = '#222';
+    rr(-w*0.55,-h*0.4,w*0.22,h*0.4,5); ctx.fill();
+    rr(w*0.33,-h*0.4,w*0.22,h*0.4,5); ctx.fill();
+    ctx.strokeStyle = '#555'; ctx.lineWidth = 2;
+    for(let i=1;i<4;i++){
+      ctx.beginPath(); ctx.moveTo(-w*0.55,-h*0.4*i/4); ctx.lineTo(-w*0.33,-h*0.4*i/4); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(w*0.33,-h*0.4*i/4); ctx.lineTo(w*0.55,-h*0.4*i/4); ctx.stroke();
+    }
+    ctx.fillStyle = v.color; rr(-w*0.45,-h*0.95,w*0.9,h*0.6,6); ctx.fill();
+    if(v.name==='Танк'){
+      ctx.beginPath(); ctx.arc(0,-h*1.05,w*0.22,0,Math.PI*2); ctx.fill();
+      ctx.fillRect(-w*0.035,-h*1.75,w*0.07,h*0.75);
+    } else {
+      ctx.fillStyle = '#bfe3ff'; rr(-w*0.2,-h*0.85,w*0.4,h*0.22,4); ctx.fill();
+      ctx.font = (h*0.2)+'px serif';
+      ctx.fillText(emoji,0,-h*0.74);
+    }
+  } else {
+    ctx.fillStyle = '#151515';
+    rr(-w*0.52,-h*0.35,w*0.16,h*0.35,4); ctx.fill();
+    rr(w*0.36,-h*0.35,w*0.16,h*0.35,4); ctx.fill();
+    ctx.fillStyle = v.color; rr(-w*0.5,-h*0.7,w,h*0.45,8); ctx.fill();
+    ctx.fillStyle = v.color; rr(-w*0.3,-h*1.05,w*0.6,h*0.45,8); ctx.fill();
+    ctx.fillStyle = '#bfe3ff'; rr(-w*0.24,-h*0.98,w*0.48,h*0.25,4); ctx.fill();
+    ctx.font = (h*0.22)+'px serif';
+    ctx.fillText(emoji,0,-h*0.85);
+  }
+  ctx.restore();
+}
+function currentVehicle(){
+  if(save.vehicle>=0 && save.vehicle<save.unlocked && save.vehicle<VEHICLES.length) return VEHICLES[save.vehicle];
+  return BASE_CAR;
+}
+function drawPlayer(){
+  const width = canvas.width, height = canvas.height;
+  const v = currentVehicle();
+  const speedPercent = clamp(speed/(segmentLength*60),0,1);
+  const bounce = Math.sin(performance.now()/70)*speedPercent*6;
+  let w = Math.min(width*0.32,200);
+  if(v.style==='moto') w *= 0.55;
+  if(v.style==='truck') w *= 1.15;
+  if(v.style==='tracked') w *= 1.2;
+  drawVehicle(v,width/2,height*0.93+bounce,w);
+}
+
+function render(){
+  if(!route.length) return;
+  const width = canvas.width, height = canvas.height;
+  ctx.fillStyle = '#87ceeb'; ctx.fillRect(0,0,width,height);
+  ctx.fillStyle = '#478f27'; ctx.fillRect(0,Math.floor(height/2),width,Math.ceil(height/2));
+  const baseSegment = findSegment(position);
+  const basePercent = percentRemaining(position,segmentLength);
+  const playerSegment = findSegment(position+playerZ);
+  const playerPercent = percentRemaining(position+playerZ,segmentLength);
+  const playerY = lerp(playerSegment.p1.world.y,playerSegment.p2.world.y,playerPercent);
+  let maxy = height;
+  let x = 0, dx = -(baseSegment.curve*basePercent);
+  for(let n=0;n<drawDistance;n++){
+    const idx = Math.min(baseSegment.index+n,route.length-1);
+    const segment = route[idx];
+    segment.clip = maxy;
+    project(segment.p1,(playerX*roadWidth)-x,playerY+cameraHeight,position);
+    project(segment.p2,(playerX*roadWidth)-x-dx,playerY+cameraHeight,position);
+    x += dx; dx += segment.curve;
+    if(segment.p1.camera.z<=cameraDepth || segment.p2.screen.y>=segment.p1.screen.y || segment.p2.screen.y>=maxy) continue;
+    renderSegment(width,segment);
+    maxy = segment.p2.screen.y;
+  }
+  for(let n=drawDistance-1;n>0;n--){
+    const idx = Math.min(baseSegment.index+n,route.length-1);
+    const segment = route[idx];
+    if(segment.p1.camera.z<=cameraDepth) continue;
+    if(segment.p2.screen.y>=segment.clip) continue;
+    for(const ob of segment.sprites) drawObstacle(segment,ob);
+  }
+  if(state==='race' || state==='result') drawPlayer();
+}
+
+/* ================= ИГРОВОЙ ПРОЦЕСС ================= */
+let state = 'menu';
+let position = 0, playerX = 0, speed = 0;
+let race = null;
+const keys = { left:false, right:false, accel:false, brake:false };
+
+let messageTimer = null;
+function showMessage(text){
+  const el = $('message');
+  el.textContent = text; el.style.display = 'block';
+  clearTimeout(messageTimer);
+  messageTimer = setTimeout(()=>{ el.style.display = 'none'; },1200);
+}
+function updateHud(){
+  if(!race) return;
+  const v = currentVehicle();
+  const kmh = Math.round(speed/(segmentLength*60)*150);
+  const prog = Math.min(100,Math.round(position/(trackLength-playerZ)*100));
+  $('hud-left').textContent = '🏁 ' + (race.freeRide ? 'Свободная езда' : 'Заезд '+race.level+'/10') + ' | '+prog+'%';
+  $('hud-right').textContent = (race.freeRide ? '∞' : '⏱ '+Math.max(0,Math.ceil(race.timeLeft))+' с')
+    + ' | ' + (CHARACTER_EMOJI[save.character]||'') + ' ' + (save.character||'')
+    + ' | ' + v.name + ' ' + kmh + ' км/ч';
+}
+function startRace(level, freeRide){
+  buildRoute(level);
+  position = 0; playerX = 0; speed = 0;
+  const baseMax = segmentLength*60;
+  race = {
+    level, freeRide,
+    timeLeft: freeRide ? Infinity : Math.round(trackLength/(baseMax*0.5))+20,
+    crashCooldown: 0
+  };
+  state = 'race';
+  showScreen(null);
+  $('hud').classList.add('active');
+  $('controls').classList.add('active');
+  updateHud();
+}
+function update(dt){
+  const baseMax = segmentLength*60;
+  const maxSpeed = baseMax*currentVehicle().speed;
+  const accel = maxSpeed/4, brake = -maxSpeed/2, decel = -maxSpeed/8,
+        offRoadDecel = -maxSpeed/3, offRoadLimit = maxSpeed/3;
+  const playerSegment = findSegment(position+playerZ);
+  const speedPercent = clamp(speed/maxSpeed,0,1);
+  if(keys.accel) speed += accel*dt;
+  else if(keys.brake) speed += brake*dt;
+  else speed += decel*dt;
+  if(Math.abs(playerX)>1.02){
+    speed += offRoadDecel*dt;
+    if(speed>offRoadLimit) speed = offRoadLimit;
+  }
+  speed = clamp(speed,0,maxSpeed);
+  const dx = dt*2*speedPercent;
+  if(keys.left) playerX -= dx;
+  if(keys.right) playerX += dx;
+  playerX -= dx*speedPercent*playerSegment.curve*0.3;
+  playerX = clamp(playerX,-2.5,2.5);
+  const prevZ = position+playerZ;
+  position = Math.min(position+speed*dt, trackLength-playerZ-1);
+  const newZ = position+playerZ;
+  race.crashCooldown = Math.max(0,race.crashCooldown-dt);
+  if(race.crashCooldown===0){
+    const s1 = findSegment(prevZ).index, s2 = findSegment(newZ).index;
+    for(let i=s1;i<=s2;i++){
+      for(const ob of route[i].sprites){
+        if(ob.solid && Math.abs(playerX-ob.offset)<0.24){
+          speed *= 0.2;
+          if(!race.freeRide) race.timeLeft -= 3;
+          race.crashCooldown = 0.8;
+          showMessage('💥 Столкновение!'+(race.freeRide?'':' −3 сек'));
+          playerX = clamp(playerX+(playerX<ob.offset?-0.2:0.2),-2.5,2.5);
+          break;
+        }
+      }
+      if(race.crashCooldown>0) break;
+    }
+  }
+  if(!race.freeRide){
+    race.timeLeft -= dt;
+    if(race.timeLeft<=0){ race.timeLeft = 0; updateHud(); endRace(false); return; }
+  }
+  if(position>=trackLength-playerZ-2){ endRace(true); return; }
+  updateHud();
+}
+function endRace(win){
+  state = 'result';
+  $('hud').classList.remove('active');
+  $('controls').classList.remove('active');
+  const lvl = race.level;
+  const wasUnlocked = save.unlocked;
+  if(win && !race.freeRide){
+    if(lvl>save.completed) save.completed = lvl;
+    if(lvl>save.unlocked) save.unlocked = lvl;
+    if(save.completed>=10) save.freeRide = true;
+    persist();
+  }
+  const next = $('btn-result-next');
+  if(race.freeRide){
+    $('result-title').textContent = '🏁 Поездка завершена!';
+    $('result-text').textContent = 'Свободная езда: таймер выключен, препятствия отнимают только скорость.';
+    next.style.display = 'block'; next.textContent = '🏠 В меню';
+  } else if(win){
+    $('result-title').textContent = '🏆 Заезд пройден!';
+    let text = '';
+    if(save.unlocked>wasUnlocked && save.unlocked<=10)
+      text += '🚗 В гараж добавлен транспорт: «'+VEHICLES[save.unlocked-1].name+'»! ';
+    if(save.freeRide && lvl===10)
+      text += '🎉 Ты прошёл все 10 заездов! Теперь доступен любой транспорт и свободная езда.';
+    else
+      text += 'Пройдено заездов: '+save.completed+'/10.';
+    $('result-text').textContent = text;
+    next.style.display = 'block';
+    next.textContent = lvl<10 ? '▶ Следующий заезд' : '🏠 В меню';
+  } else {
+    $('result-title').textContent = '⏰ Время вышло';
+    $('result-text').textContent = 'Попробуй ещё раз. Столкновения с препятствиями отнимают 3 секунды.';
+    next.style.display = 'none';
+  }
+  showScreen('screen-result');
+}
+
+/* ================= ИНТЕРФЕЙС ================= */
+function showScreen(id){
+  document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));
+  if(id) $(id).classList.add('active');
+}
+function goMenu(){ state = 'menu'; race = null; refreshMenu(); showScreen('screen-menu'); }
+function refreshMenu(){
+  $('menu-character').textContent = save.character
+    ? 'Игрок: '+CHARACTER_EMOJI[save.character]+' '+save.character+' | Пройдено заездов: '+save.completed+'/10'
+    : 'Выбери игрока: мальчик или девочка';
+  document.querySelectorAll('.char-btn').forEach(b=>b.classList.toggle('selected',b.dataset.char===save.character));
+  $('btn-free').style.display = save.freeRide ? 'block' : 'none';
+  $('btn-play').textContent = save.completed>0
+    ? '🏎 Продолжить (заезд '+Math.min(save.completed+1,10)+')'
+    : '🏎 Играть';
+}
+function renderLevels(){
+  const list = $('level-list'); list.innerHTML = '';
+  for(let i=1;i<=10;i++){
+    const b = document.createElement('button');
+    const locked = !save.freeRide && i>save.completed+1;
+    b.textContent = 'Заезд '+i+(i<=save.completed?' ✅':'')+(locked?' 🔒':'');
+    b.disabled = locked;
+    b.style.minWidth = '140px';
+    b.onclick = () => startRace(i,false);
+    list.appendChild(b);
+  }
+}
+function renderGarage(){
+  const list = $('garage-list'); list.innerHTML = '';
+  const items = [{v:BASE_CAR,idx:-1,unlocked:true,req:''}].concat(
+    VEHICLES.map((v,i)=>({v,idx:i,unlocked:i<save.unlocked,req:'Пройди заезд '+(i+1)}))
+  );
+  for(const it of items){
+    const div = document.createElement('div');
+    div.className = 'veh-item'+(it.unlocked?'':' locked')+(save.vehicle===it.idx?' selected':'');
+    const info = document.createElement('div');
+    info.textContent = it.v.name+(it.unlocked?'':' 🔒');
+    const sub = document.createElement('div');
+    sub.style.cssText = 'font-size:12px;color:#aaa';
+    sub.textContent = it.unlocked ? 'Скорость ×'+it.v.speed : it.req;
+    info.appendChild(sub);
+    const sw = document.createElement('div');
+    sw.className = 'swatch'; sw.style.background = it.v.color;
+    div.appendChild(sw); div.appendChild(info);
+    if(it.unlocked) div.onclick = () => { save.vehicle = it.idx; persist(); renderGarage(); };
+    list.appendChild(div);
+  }
+}
+
+$('btn-play').onclick = () => { renderLevels(); showScreen('screen-levels'); };
+$('btn-levels-back').onclick = goMenu;
+$('btn-garage').onclick = () => { renderGarage(); showScreen('screen-garage'); };
+$('btn-garage-back').onclick = goMenu;
+$('btn-free').onclick = () => startRace(10,true);
+$('btn-result-next').onclick = () => {
+  if(!race) return goMenu();
+  if(race.freeRide || race.level>=10) goMenu();
+  else startRace(race.level+1,false);
+};
+$('btn-result-retry').onclick = () => { if(race) startRace(race.level,race.freeRide); };
+$('btn-result-menu').onclick = goMenu;
+$('btn-reset').onclick = () => {
+  if(confirm('Сбросить весь прогресс?')){
+    save = { character:null, completed:0, unlocked:0, vehicle:-1, freeRide:false };
+    persist(); refreshMenu();
+  }
+};
+document.querySelectorAll('.char-btn').forEach(b=>{
+  b.onclick = () => { save.character = b.dataset.char; persist(); refreshMenu(); };
+});
+
+/* ================= УПРАВЛЕНИЕ ================= */
+function bindHold(el,key){
+  const on = (e) => { keys[key] = true; if(e.cancelable) e.preventDefault(); };
+  const off = () => { keys[key] = false; };
+  el.addEventListener('pointerdown',on);
+  el.addEventListener('pointerup',off);
+  el.addEventListener('pointerleave',off);
+  el.addEventListener('pointercancel',off);
+}
+document.querySelectorAll('.tbtn').forEach(b=>bindHold(b,b.dataset.key));
+const KEY_MAP = {
+  ArrowLeft:'left', ArrowRight:'right', ArrowUp:'accel', ArrowDown:'brake',
+  a:'left', d:'right', w:'accel', s:'brake', ф:'left', в:'right', ц:'accel', ы:'brake'
+};
+window.addEventListener('keydown',(e)=>{
+  const k = KEY_MAP[e.key];
+  if(k){ keys[k] = true; if(e.key.indexOf('Arrow')===0) e.preventDefault(); }
+});
+window.addEventListener('keyup',(e)=>{
+  const k = KEY_MAP[e.key];
+  if(k) keys[k] = false;
+});
+
+/* ================= ГЛАВНЫЙ ЦИКЛ ================= */
+let lastTime = performance.now();
+function loop(now){
+  const dt = Math.min((now-lastTime)/1000,0.05);
+  lastTime = now;
+  if(state==='race') update(dt);
+  render();
+  requestAnimationFrame(loop);
+}
+refreshMenu();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
